@@ -88,9 +88,21 @@ class ThreatDetectionMiddleware
             }
         }
 
-        // Blacklist mode: skip paths matching skip_paths
+        // Blacklist mode: skip paths matching skip_paths.
+        //
+        // One exception: a Livewire update on a skipped path still gets the
+        // narrow Livewire check, and only that. `livewire/*` is skipped
+        // because users type into it; hydration attacks (CVE-2025-54068)
+        // arrive through it too, and are recognisable without reading what
+        // anyone typed.
         foreach (config('threat-detection.skip_paths', []) as $skip) {
             if (fnmatch($skip, $uri)) {
+                if (config('threat-detection.livewire.inspect', true)
+                    && $this->detector->livewire()->isUpdateRequest($request)) {
+                    $request->attributes->set('threat-detection:livewire-only', true);
+                    break;
+                }
+
                 return;
             }
         }

@@ -150,6 +150,32 @@ class DottedAndEmbeddedCredentialRedactionTest extends TestCase
             'checksum' => str_repeat('a', 64),
         ]);
 
+        // Livewire's update path is skipped, so what gets such a request
+        // stored is a hydration attack riding along with the password.
+        $this->submit('/livewire-1a2b3c4d/update', [
+            '_token' => 'csrf',
+            'components' => [[
+                'snapshot' => $snapshot,
+                'updates' => [
+                    'form.password' => 'hunter2',
+                    'items' => [[['x']], ['s' => 'clctn', 'class' => 'Some\\Gadget']],
+                ],
+                'calls' => [],
+            ]],
+        ]);
+
+        $this->assertStringNotContainsString('hunter2', $this->storedPayload());
+    }
+
+    #[Test]
+    public function a_livewire_update_is_stored_redacted_when_livewire_paths_are_scanned(): void
+    {
+        // An operator who removes the Livewire skip gets the general scan on
+        // every update, and anything it matches stores the whole body.
+        config(['threat-detection.skip_paths' => []]);
+
+        $snapshot = json_encode(['data' => ['form' => [['password' => 'hunter2'], ['s' => 'form', 'class' => 'App\\Livewire\\Forms\\LoginForm']]]]);
+
         $this->submit('/livewire-1a2b3c4d/update', [
             '_token' => 'csrf',
             'components' => [[

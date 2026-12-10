@@ -33,11 +33,14 @@ class ThreatDetectionService
 
     protected ActorSignalRecorder $actorSignals;
 
+    protected LivewireInspector $livewire;
+
     public function __construct(
         ?ConfidenceScorer $confidenceScorer = null,
         ?ExclusionRuleService $exclusionRuleService = null,
         ?ThreatCorrelationService $correlation = null,
-        ?ActorSignalRecorder $actorSignals = null
+        ?ActorSignalRecorder $actorSignals = null,
+        ?LivewireInspector $livewire = null
     ) {
         // Both have a floor of 1. A threshold of 0 or below makes every single
         // request a flood; a window of 0 or below expires the counter as fast
@@ -49,6 +52,13 @@ class ThreatDetectionService
         $this->exclusionRuleService = $exclusionRuleService ?? new ExclusionRuleService;
         $this->correlation = $correlation ?? new ThreatCorrelationService;
         $this->actorSignals = $actorSignals ?? new ActorSignalRecorder;
+        $this->livewire = $livewire ?? new LivewireInspector;
+    }
+
+    /** The Livewire hydration-attack check, shared with the middleware. */
+    public function livewire(): LivewireInspector
+    {
+        return $this->livewire;
     }
 
     /** @var array<string, bool> Settings already reported as unusable */
@@ -154,6 +164,25 @@ class ThreatDetectionService
 
     public function detectAndLogFromRequest(Request $request): void
     {
+        /*
+         * A Livewire update on a skipped path reaches here only so the
+         * Livewire check can run (see the middleware). Nothing else is
+         * scanned, counted or kept for it: the skip still holds for what
+         * users type, and a request with no finding costs nothing more.
+         */
+        $livewireOnly = (bool) $request->attributes->get('threat-detection:livewire-only', false);
+        $livewireThreats = [];
+
+        if (config('threat-detection.livewire.inspect', true) && $this->livewire->isUpdateRequest($request)) {
+            // With the general scan running, it already reports serialized
+            // objects; asking the inspector too would log each one twice.
+            $livewireThreats = $this->livewire->inspect($request, $livewireOnly);
+        }
+
+        if ($livewireOnly && $livewireThreats === []) {
+            return;
+        }
+
         $ip = $this->clientIp($request);
         $url = $this->storable($this->requestUrl($request));
         // Route path only (never the query string) so api_route_filtering
@@ -164,24 +193,24 @@ class ThreatDetectionService
         $isContentPath = $request->attributes->get('threat-detection:content-path', false);
         $mode = config('threat-detection.detection_mode', 'balanced');
 
-        $botThreats = $this->detectSuspiciousUserAgent($userAgent);
+        $botThreats = $livewireOnly ? [] : $this->detectSuspiciousUserAgent($userAgent);
         $isAttackTool = $this->confidenceScorer->isAttackToolUserAgent($userAgent);
 
-        if ($this->isDdosSuspected($ip)) {
+        if (!$livewireOnly && $this->isDdosSuspected($ip)) {
             $this->logDdosThreat($ip, $url, $userAgent);
         }
 
         // Probe detection: check for known vulnerable path probes
         $probeThreats = [];
         $probeResult = $request->attributes->get('threat-detection:probe');
-        if ($probeResult) {
+        if ($probeResult && !$livewireOnly) {
             $probeThreats[] = [$probeResult['label'], $probeResult['level'], 'probe'];
         }
 
         // Build segments once, reuse for both detection and payload logging
         $segments = $this->buildPayloadSegments($request);
         $payload = $this->buildSanitizedPayloadFromSegments($segments);
-        $contextMatches = $this->detectThreatPatternsWithContext($segments, 'middleware', $isAuthPath);
+        $contextMatches = $livewireOnly ? [] : $this->detectThreatPatternsWithContext($segments, 'middleware', $isAuthPath);
 
         $patternThreats = [];
         $contextWeights = [];
@@ -194,7 +223,7 @@ class ThreatDetectionService
             $contextWeights[$match['label']] = max($contextWeights[$match['label']] ?? 0, $weight);
         }
 
-        $allThreats = array_merge($probeThreats, $botThreats, $patternThreats);
+        $allThreats = array_merge($probeThreats, $botThreats, $patternThreats, $livewireThreats);
 
         $confidence = $this->confidenceScorer->calculate(
             $allThreats,

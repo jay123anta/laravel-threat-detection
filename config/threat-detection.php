@@ -86,6 +86,36 @@ return [
         'telescope/*',
         'horizon/*',
         'livewire/*',
+        // Livewire 4 serves its endpoints from /livewire-<hash>/, which the
+        // line above does not cover. Update requests on either path still
+        // get the narrow Livewire check below.
+        'livewire-*/*',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Livewire hydration attacks
+    |--------------------------------------------------------------------------
+    |
+    | Livewire's update endpoint is skipped above, because it carries what
+    | users type. It is also where Livewire hydration attacks arrive
+    | (CVE-2025-54068, exploited at scale in 2026), so update requests on a
+    | skipped path still get one narrow check that reads only the parts those
+    | attacks tamper with:
+    |
+    |   - a synthesizer tuple in `updates`, which Livewire's own client never
+    |     sends;
+    |   - a `clctn` entry in the snapshot naming a class that is not a
+    |     collection, the mark of a snapshot forged with a leaked APP_KEY;
+    |   - a serialized PHP object anywhere in the request.
+    |
+    | Ordinary Livewire traffic is not logged. It adds detections, never
+    | blocks, and never loads a class named in the request. Set
+    | THREAT_DETECTION_LIVEWIRE_INSPECT=false to turn it off.
+    |
+    */
+    'livewire' => [
+        'inspect' => env('THREAT_DETECTION_LIVEWIRE_INSPECT', true),
     ],
 
     /*
