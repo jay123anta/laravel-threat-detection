@@ -198,6 +198,10 @@ class RegexSafetyTest extends TestCase
             'unclosed-script' => '<script>' . str_repeat('a', max(0, $size - 8)),
             'unclosed-tag' => '<img ' . str_repeat('a', max(0, $size - 5)),
             'keyword-then-space' => 'union' . str_repeat(' ', max(0, $size - 6)) . 'x',
+            // A serialized-object header that never closes, with the class
+            // name split by single and doubled (JSON-escaped) backslashes.
+            'serialized-header-run' => str_repeat('O:1:\\"A\\\\B', intdiv($size, 10)),
+            'unclosed-class-name' => 'O:9:"' . str_repeat('A\\', intdiv(max(0, $size - 5), 2)),
             'entity-run' => str_repeat('&#x41;', intdiv($size, 6)),
             'double-encoded' => str_repeat('%25', intdiv($size, 3)),
             'sql-comment-run' => str_repeat('/*x*/', intdiv($size, 5)),

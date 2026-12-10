@@ -1498,7 +1498,11 @@ class ThreatDetectionService
             '<img', '<svg', '<iframe', '<embed', '<object', '<body', '<video', '<audio', '<details',
             'alert(', 'confirm(', 'prompt(', 'document.', 'innerhtml', 'outerhtml', 'eval(',
             'expression(', 'setinterval', 'settimeout', 'function(', '<marquee', 'style='],
-        'rce' => ['system(', 'shell_exec', 'passthru', 'proc_open', 'popen(', 'base64_decode',
+        // The superglobals open it too: 'RCE Variable Execution' matches
+        // $_GET['cmd'](…), which carries none of the function names below,
+        // so the pattern never ran on a request that did not also call one.
+        'rce' => ['$_get', '$_post', '$_request', '$_cookie', '$_server',
+            'system(', 'shell_exec', 'passthru', 'proc_open', 'popen(', 'base64_decode',
             'include(', 'require(', 'assert(', 'create_function', 'preg_replace', 'php_uname',
             'get_current_user', 'allow_url_include', '<?php', '/bin/', 'chmod',
             'c99', 'r57', 'b374k', 'wso', 'c100', 'filesman'],
@@ -1610,7 +1614,13 @@ class ThreatDetectionService
             self::$labelCategoryMap = [
                 // SQL
                 'SQL Injection UNION' => 'sql', 'SQL SELECT Query' => 'sql',
-                'SQL Boolean Check' => 'sql', 'SQL exec()' => 'sql',
+                // 'SQL Boolean Check' is deliberately unmapped, so it runs on
+                // every segment. Gated on the SQL keywords, it needed a
+                // SELECT, UNION or similar beside it, and the classic login
+                // bypass `admin' or 1=1--` carries none: it was never logged.
+                // Its own shape — or/and, then digits = digits — is the
+                // specificity; the gate added only a blind spot.
+                'SQL exec()' => 'sql',
                 'SQL Metadata Probe' => 'sql', 'SQL Injection CHAR Encoding' => 'sql',
                 'SQL DDL Injection' => 'sql', 'SQL DML Injection' => 'sql',
                 'SQL File Write' => 'sql', 'SQL File Read' => 'sql',
@@ -2405,6 +2415,24 @@ class ThreatDetectionService
         return 'low';
     }
 
+    /**
+     * PHP object injection: a serialized object header, `O:<len>:"<Class>":<n>:{`.
+     *
+     * Written for what the scanner sees, not what was sent. Query, body and
+     * headers are json_encode()d before matching, so the quotes arrive as
+     * `\"` and a namespace separator as `\\`; the previous pattern required a
+     * bare `"` and a class name without `\`, and so matched no request at all.
+     * Both spellings are accepted here: the decoded one too, because the
+     * Livewire inspector runs this on values it has already decoded.
+     *
+     * `+` before the property count is accepted because PHP accepts it there
+     * (`:+1:{`), and so is a space, which is what normalisation's urldecode()
+     * turns that `+` into before any pattern runs. PHP rejects `+` before the
+     * length, a leading `\` and a lowercase `o`, so those are not variants
+     * worth matching.
+     */
+    public const PHP_OBJECT_PATTERN = '/\bO:\d+:\\\\?"[A-Za-z_][A-Za-z0-9_]*(?:\\\\{1,2}[A-Za-z_][A-Za-z0-9_]*)*\\\\?":[+ ]?\d+:\{/';
+
     private static ?array $defaultPatterns = null;
 
     public function getDefaultThreatPatterns(): array
@@ -2415,7 +2443,7 @@ class ThreatDetectionService
 
         return self::$defaultPatterns = [
             '/<script\b[^>]*>.*?<\/script>/is' => 'XSS Script Tag',
-            '/on\w+\s*=\s*["\']\s*javascript:/i' => 'Inline JS Event Handler',
+            '/on\w+\s*=\s*\\\\?["\']\s*javascript:/i' => 'Inline JS Event Handler',
             '/\bjavascript\s*:\s*/i' => 'JavaScript URI',
             '/document\.(cookie|location|write)/i' => 'XSS DOM Access',
             '/\b(alert|confirm|prompt)\s*\(/i' => 'XSS Dialog Function',
@@ -2424,14 +2452,14 @@ class ThreatDetectionService
 
             '/\bunion\s+select\b/i' => 'SQL Injection UNION',
             '/\bselect\b\s+.+?\s+\bfrom\b/i' => 'SQL SELECT Query',
-            '/\b(or|and)\b\s+["\']?\d+["\']?\s*=\s*["\']?\d+["\']?/i' => 'SQL Boolean Check',
+            '/\b(or|and)\b\s+(?:\\\\?["\'])?\d+(?:\\\\?["\'])?\s*=\s*(?:\\\\?["\'])?\d+/i' => 'SQL Boolean Check',
             '/\bexec(?:ute)?\b\s*\(/i' => 'SQL exec()',
             '/\b(information_schema|pg_catalog|mysql\.|sysobjects)\b/i' => 'SQL Metadata Probe',
             '/\bCHAR\s*\(\s*\d+/i' => 'SQL Injection CHAR Encoding',
 
             '/\bbase64_decode\s*\(/i' => 'RCE base64 Decode',
             '/\b(system|shell_exec|exec|passthru|proc_open|popen)\s*\(/i' => 'RCE Shell Function',
-            '/\$_(?:GET|POST|REQUEST|COOKIE|SERVER)\[\s*["\'][^"\']+["\']\s*\]\s*\(/i' => 'RCE Variable Execution',
+            '/\$_(?:GET|POST|REQUEST|COOKIE|SERVER)\[\s*\\\\?["\'][^"\'\\\\]+\\\\?["\']\s*\]\s*\(/i' => 'RCE Variable Execution',
             '/\b(include|require)(_once)?\s*\(?\s*[\'"]?.+?\.(php|inc)[\'"]?\s*\)?/i' => 'File Inclusion',
 
             '/\.\.(\/|\\\\)/' => 'Directory Traversal',
@@ -2447,7 +2475,7 @@ class ThreatDetectionService
             '/eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}/' => 'JWT Token Found',
             '/csrf[_-]?token\s*=\s*["\']?[a-z0-9\-_]{32,}/i' => 'CSRF Token Reference',
 
-            '/O:\d+:"[A-Za-z_][A-Za-z0-9_]+":\d+:\{[^}]{0,500}\}/s' => 'PHP Object Deserialization',
+            self::PHP_OBJECT_PATTERN => 'PHP Object Deserialization',
 
             '/\b(nmap|sqlmap|nikto|acunetix|wpscan|dirbuster|fimap)\b/i' => 'Scanner Tool Detected',
 
@@ -2535,7 +2563,7 @@ class ThreatDetectionService
 
             // Prototype Pollution (JavaScript apps)
             '/__proto__/' => 'Prototype Pollution',
-            '/constructor\s*\[\s*["\']prototype/' => 'Prototype Chain Access',
+            '/constructor\s*\[\s*\\\\?["\']prototype/' => 'Prototype Chain Access',
 
             // SSI Injection (Server-Side Includes)
             '/<!--#\s*(exec|include|echo|config)\b/i' => 'SSI Injection',
