@@ -51,6 +51,7 @@ class ProbePathTrackingTest extends TestCase
             Route::get('/swagger/index.html', fn () => response('OK', 200));
             Route::get('/backup/db.sql', fn () => response('OK', 200));
             Route::get('/test.jsp', fn () => response('OK', 200));
+            Route::post('/_ignition/execute-solution', fn () => response('OK', 200));
             Route::get('/normal-page', fn () => response('OK', 200));
             Route::get('/wp-admin-dashboard', fn () => response('OK', 200));
             // Probe path WITH malicious payload
@@ -127,6 +128,23 @@ class ProbePathTrackingTest extends TestCase
 
         $this->assertDatabaseHas('threat_logs', [
             'type' => '[probe] Spring Actuator',
+        ]);
+    }
+
+    /**
+     * CVE-2021-3129: Ignition's execute-solution endpoint, reachable on apps
+     * left in debug mode. In CISA's exploited catalogue since 2023-09-18,
+     * with known ransomware use. health-check is deliberately not listed:
+     * Ignition's own error page calls it in local debug mode.
+     */
+    #[Test]
+    public function full_cycle_ignition_execute_solution_probe_is_detected(): void
+    {
+        $this->post('/_ignition/execute-solution', [])->assertStatus(200);
+
+        $this->assertDatabaseHas('threat_logs', [
+            'type' => '[probe] Laravel Ignition RCE (CVE-2021-3129)',
+            'threat_level' => 'medium',
         ]);
     }
 

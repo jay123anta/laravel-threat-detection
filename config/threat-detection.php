@@ -248,6 +248,10 @@ return [
 
             // Framework / dependency exploit paths (path itself is the attack)
             '/vendor/phpunit/*' => 'PHPUnit RCE Probe',
+            // CVE-2021-3129, on apps left in debug mode; CISA KEV since
+            // 2023-09-18, known ransomware use. Not /_ignition/health-check:
+            // Ignition's own error page calls that in local debug mode.
+            '/_ignition/execute-solution' => 'Laravel Ignition RCE (CVE-2021-3129)',
             '/.aws/credentials' => 'AWS Credentials File',
             '/.ssh/id_rsa' => 'SSH Private Key Probe',
             '/.git/*' => 'Git Directory Probe',
