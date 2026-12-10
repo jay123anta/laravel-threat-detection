@@ -197,6 +197,7 @@ class JsonEncodedSegmentPatternTest extends TestCase
             'a note with a colon' => ['TODO: fix O:30 later'],
             'a json key named O' => [['O' => 1]],
             'a quoted ratio' => ['the ratio "O:1" is fine'],
+            'a header glued to a word' => ['FOO:8:"stdClass":1:{'],
         ];
     }
 

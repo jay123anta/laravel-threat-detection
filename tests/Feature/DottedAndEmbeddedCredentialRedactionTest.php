@@ -137,6 +137,66 @@ class DottedAndEmbeddedCredentialRedactionTest extends TestCase
     }
 
     #[Test]
+    public function a_numeric_credential_inside_a_json_encoded_string_is_not_stored(): void
+    {
+        // Only a decoded document can mask a value that is not a JSON string.
+        $this->submit('/orders', [
+            'snapshot' => json_encode(['data' => ['title' => 'Hi', 'password' => 84736291]]),
+            'q' => self::ATTACK,
+        ]);
+
+        $this->assertStringNotContainsString('84736291', $this->storedPayload());
+    }
+
+    #[Test]
+    public function a_credential_inside_a_json_array_in_a_string_is_not_stored(): void
+    {
+        $this->submit('/orders', [
+            'rows' => json_encode([['email' => 'a@example.com', 'password' => 'hunter2']]),
+            'q' => self::ATTACK,
+        ]);
+
+        $payload = $this->storedPayload();
+        $this->assertStringNotContainsString('hunter2', $payload);
+        $this->assertStringContainsString('a@example.com', $payload, 'only the credential is masked');
+    }
+
+    #[Test]
+    public function a_credential_in_json_text_nested_inside_truncated_json_is_not_stored(): void
+    {
+        // The inner document's quotes arrive escaped, one level down.
+        $this->submit('/orders', [
+            'snapshot' => '{"data":{"blob":"{\\"password\\":\\"hunter2\\",\\"x\\":1}","x":"',
+            'q' => self::ATTACK,
+        ]);
+
+        $this->assertStringNotContainsString('hunter2', $this->storedPayload());
+    }
+
+    #[Test]
+    public function a_credential_under_a_qualified_name_in_truncated_json_is_not_stored(): void
+    {
+        $this->submit('/orders', [
+            'snapshot' => '{"data":{"form.password":"hunter2","x":"',
+            'q' => self::ATTACK,
+        ]);
+
+        $this->assertStringNotContainsString('hunter2', $this->storedPayload());
+    }
+
+    #[Test]
+    public function a_credential_holding_an_escape_sequence_in_truncated_json_is_not_stored(): void
+    {
+        // é is the JSON escape for é: masking must not stop at its backslash.
+        $this->submit('/orders', [
+            'snapshot' => '{"data":{"password":"hun\\u00e9ter2-tail","x":"',
+            'q' => self::ATTACK,
+        ]);
+
+        $this->assertStringNotContainsString('ter2-tail', $this->storedPayload());
+    }
+
+    #[Test]
     public function a_livewire_update_carrying_a_password_is_stored_redacted(): void
     {
         $snapshot = json_encode([

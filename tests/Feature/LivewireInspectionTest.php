@@ -3,11 +3,13 @@
 namespace JayAnta\ThreatDetection\Tests\Feature;
 
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use JayAnta\ThreatDetection\Http\Middleware\ThreatDetectionMiddleware;
+use JayAnta\ThreatDetection\Services\ThreatDetectionService;
 use JayAnta\ThreatDetection\Tests\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -187,6 +189,35 @@ class LivewireInspectionTest extends TestCase
     }
 
     #[Test]
+    public function a_serialized_object_in_the_snapshot_data_is_logged(): void
+    {
+        $this->send('/livewire/update', self::body([], ['payload' => self::SERIALIZED]));
+
+        $this->assertSame(['PHP Object Deserialization/high'], $this->logged());
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function updatePathsWithoutARoute(): array
+    {
+        return [
+            'Livewire 3' => ['/livewire/update'],
+            'Livewire 4' => ['/livewire-9f9f9f9f/update'],
+            'Livewire 3 under a prefix' => ['/app/livewire/update'],
+            'Livewire 4 under a prefix' => ['/app/livewire-9f9f9f9f/update'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('updatePathsWithoutARoute')]
+    public function an_update_path_is_recognised_before_any_route_is_resolved(string $path): void
+    {
+        // Global middleware runs before routing, so the path is all there is.
+        $request = Request::create($path, 'POST', ['components' => [[]]]);
+
+        $this->assertTrue($this->app->make(ThreatDetectionService::class)->livewire()->isUpdateRequest($request));
+    }
+
+    #[Test]
     public function a_livewire_attack_is_logged_in_relaxed_mode(): void
     {
         config(['threat-detection.detection_mode' => 'relaxed']);
@@ -206,6 +237,18 @@ class LivewireInspectionTest extends TestCase
         $this->send('/livewire/update', self::body(self::injectedUpdates()));
 
         $this->assertSame([], $this->logged());
+    }
+
+    #[Test]
+    public function switching_inspection_off_holds_when_livewire_paths_are_scanned(): void
+    {
+        config(['threat-detection.livewire.inspect' => false, 'threat-detection.skip_paths' => []]);
+
+        $this->send('/livewire/update', self::body(self::injectedUpdates()));
+
+        foreach ($this->types() as $type) {
+            $this->assertStringNotContainsString('Livewire', $type);
+        }
     }
 
     #[Test]
@@ -260,6 +303,18 @@ class LivewireInspectionTest extends TestCase
 
         $types = array_count_values($this->types());
         $this->assertSame(1, $types['[livewire] ' . self::INJECTION] ?? 0);
+        $this->assertSame(1, $types['[middleware] PHP Object Deserialization'] ?? 0);
+        $this->assertArrayNotHasKey('[livewire] PHP Object Deserialization', $types, 'logged twice under two sources');
+    }
+
+    #[Test]
+    public function with_livewire_paths_unskipped_a_serialized_call_parameter_is_logged_once(): void
+    {
+        config(['threat-detection.skip_paths' => []]);
+
+        $this->send('/livewire/update', self::body([], null, [['path' => '', 'method' => 'save', 'params' => [self::SERIALIZED]]]));
+
+        $types = array_count_values($this->types());
         $this->assertSame(1, $types['[middleware] PHP Object Deserialization'] ?? 0);
         $this->assertArrayNotHasKey('[livewire] PHP Object Deserialization', $types, 'logged twice under two sources');
     }
