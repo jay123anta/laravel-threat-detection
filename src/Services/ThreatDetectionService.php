@@ -952,10 +952,99 @@ class ThreatDetectionService
                 continue;
             }
 
-            $out[$key] = is_array($value) ? $this->redactArray($value, $changed) : $value;
+            if (is_array($value)) {
+                $out[$key] = $this->redactArray($value, $changed);
+            } elseif (is_string($value)) {
+                $out[$key] = $this->redactEmbeddedJson($value, $changed);
+            } else {
+                $out[$key] = $value;
+            }
         }
 
         return $out;
+    }
+
+    /** Largest JSON-in-a-string document that is decoded and walked. */
+    private const MAX_EMBEDDED_JSON_BYTES = 65536;
+
+    /**
+     * A string field that carries a JSON document of its own.
+     *
+     * A Livewire snapshot is sent this way — the component's whole state, a
+     * login form's password included, as one string — and so is any API that
+     * wraps a payload as text. Walking only arrays stored all of it as typed.
+     *
+     * A document that decodes is walked like any other structure and
+     * re-encoded only when something in it was masked, so a field with no
+     * credential is stored byte for byte. One that does not decode — cut short
+     * by a size limit, malformed, or too large to decode here — gets a text
+     * sweep instead, because "could not parse it" is not "proved it clean".
+     */
+    private function redactEmbeddedJson(string $value, ?bool &$changed): string
+    {
+        $trimmed = ltrim($value);
+
+        if ($trimmed === '' || ($trimmed[0] !== '{' && $trimmed[0] !== '[')) {
+            return $value;
+        }
+
+        if (strlen($value) <= self::MAX_EMBEDDED_JSON_BYTES) {
+            $decoded = json_decode($value, true, 64);
+
+            if (is_array($decoded)) {
+                $innerChanged = false;
+                $masked = $this->redactArray($decoded, $innerChanged);
+
+                if (!$innerChanged) {
+                    return $value;
+                }
+
+                $encoded = json_encode($masked, self::SEGMENT_JSON_FLAGS);
+
+                if ($encoded !== false) {
+                    $changed = true;
+
+                    return $encoded;
+                }
+            }
+        }
+
+        $swept = $this->sweepEmbeddedJsonCredentials($value);
+
+        if ($swept !== $value) {
+            $changed = true;
+        }
+
+        return $swept;
+    }
+
+    /**
+     * Mask the value of any `"<credential name>": "…"` in JSON text that could
+     * not be decoded.
+     *
+     * Quotes may arrive escaped by any number of backslashes (JSON nested in a
+     * string, possibly more than once), a name may carry a dotted or prefixed
+     * qualifier as redactArray() accepts, and a value cut off before its
+     * closing quote is masked to the end of the text.
+     */
+    private function sweepEmbeddedJsonCredentials(string $text): string
+    {
+        $alternation = $this->sensitiveFieldAlternation();
+
+        if ($alternation === '') {
+            return $text;
+        }
+
+        $mask = (string) config('threat-detection.redact.mask', '[REDACTED]');
+        $quote = '\\\\*"';
+
+        return $this->replaceOrMask(
+            '/(' . $quote . '(?:[A-Za-z0-9_.-]{0,64}[._-])?(?:' . $alternation . ')' . $quote
+                . '\s*:\s*' . $quote . ')(?:[^"\\\\]|\\\\[^"\\\\])*/i',
+            fn (array $m): string => $m[1] . $mask,
+            $text,
+            $mask
+        );
     }
 
     /**
@@ -984,12 +1073,18 @@ class ThreatDetectionService
         return false;
     }
 
+    /**
+     * '-' and '.' fold to '_', so a dotted name is qualified the same way a
+     * prefixed one is: Livewire sends a form object's field as `form.password`,
+     * which must mask exactly as `form_password` does — and `form.password_hint`
+     * must not, any more than `password_hint` does.
+     */
     private function normaliseFieldName(string $name): string
     {
         $name = strtolower(trim($name));
         $name = (string) preg_replace('/^x[-_]/', '', $name);
 
-        return str_replace('-', '_', $name);
+        return str_replace(['-', '.'], '_', $name);
     }
 
     /**
