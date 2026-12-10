@@ -427,7 +427,8 @@ php artisan route:clear
 - **DDoS Monitoring** -  Rate-based threshold detection with configurable windows
 - **Confidence Scoring** -  Each threat gets a 0-100 confidence score based on pattern count, context, and signals
 - **Evasion Resistance** -  Normalization pipeline defeats SQL comment insertion, double URL encoding, HTML entity encoding, Unicode escapes, hex escapes, and IIS `%uXXXX` encoding before pattern matching — repeated until the payload stops changing, so stacking two techniques does not get past it
-- **CVE Detection** -  Shellshock (CVE-2014-6271), Spring4Shell (CVE-2022-22965), PHPUnit RCE (CVE-2017-9841), Drupalgeddon, Log4Shell
+- **CVE Detection** -  Shellshock (CVE-2014-6271), Spring4Shell (CVE-2022-22965), PHPUnit RCE (CVE-2017-9841), Laravel Ignition RCE probes (CVE-2021-3129), Drupalgeddon, Log4Shell
+- **Livewire Attack Detection** -  Records Livewire hydration attacks (CVE-2025-54068, in CISA's exploited catalogue since March 2026) on Livewire 3 and 4, including snapshots forged with a leaked `APP_KEY`, while ordinary Livewire traffic stays unlogged. On by default; `THREAT_DETECTION_LIVEWIRE_INSPECT=false` turns it off
 - **Context-Aware Detection** -  Patterns found in query strings score higher than those in the request body
 - **Request Body Scanning** -  Both form-encoded and JSON (`application/json`) request bodies are inspected
 - **Safe Fields** -  Exclude specific form fields from scanning (for CMS editors, code inputs, search fields)
@@ -527,6 +528,11 @@ THREAT_DETECTION_MODE=balanced
 
 # API rate limiting (default: 60 requests per minute)
 # THREAT_DETECTION_API_THROTTLE=60,1
+
+# Livewire hydration-attack check on the (skipped) Livewire update endpoint
+# (default: true). Reads only what CVE-2025-54068-style attacks tamper with;
+# ordinary Livewire traffic is not logged.
+# THREAT_DETECTION_LIVEWIRE_INSPECT=true
 
 # Queue support -  offload DB writes to a queue (disabled by default).
 # OPTIONAL: only enable if your app already runs a queue worker. When false

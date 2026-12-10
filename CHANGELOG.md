@@ -2,6 +2,117 @@
 
 All notable changes to `jayanta/laravel-threat-detection` will be documented in this file.
 
+## [1.9.1] - Unreleased
+
+A security fix, and detection for the Laravel attacks actually exploited
+this year.
+
+**Upgrade for the first fix whatever else you do.** A credential sent under
+a dotted name such as `form.password`, which is how Livewire names a form
+object's field, or inside JSON carried as a string, such as a Livewire
+snapshot, was stored in cleartext whenever anything else in the same request
+was detected. On Livewire 4 that needed no configuration. See Security.
+
+The rest: serialized PHP objects were never detected in a request at all,
+nor was the classic `admin' or 1=1--`. Livewire hydration attacks
+(CVE-2025-54068) arrived through a path the package skipped. All three are
+fixed below. Nothing is required on upgrade; see
+[UPGRADING.md](UPGRADING.md#190--191) for what changes on its own.
+
+### Security
+
+- **Credentials under dotted names, or inside JSON held in a string, were
+  stored in cleartext.** Redaction matched a field name exactly, folding `-`
+  into `_` so that a prefixed name like `form_password` was masked, but not
+  `.`, so `form.password` was stored as typed. Livewire sends a change to a
+  form object's field as `{"updates": {"form.password": "…"}}`. A JSON
+  document carried in a string field was never looked inside at all. A
+  Livewire snapshot is exactly that: the component's whole state, a login
+  form's password included.
+
+  Either was enough to write a user's password into the threat log the
+  moment anything else in the request was detected. On Livewire 4 nothing
+  had to be configured for that: its update endpoint is
+  `/livewire-<hash>/update`, which the shipped `livewire/*` skip did not
+  cover, so its traffic was scanned and, on any match, stored. Same class as
+  [GHSA-6gg9-q48h-56vx](https://github.com/jay123anta/laravel-threat-detection/security/advisories/GHSA-6gg9-q48h-56vx)
+  (CWE-532). Affects 1.9.0 and earlier.
+
+  A dotted name now qualifies a sensitive name exactly as a prefixed one
+  does, so `form.password_hint` is still kept. A string holding JSON is
+  decoded and walked, and is re-encoded only if something in it was masked,
+  so a field without a credential is stored byte for byte. A string that
+  looks like JSON but cannot be decoded, because it was cut short, is
+  malformed or is over 64 KB, gets a text sweep instead. The sweep also
+  masks a value cut off before its closing quote, because "could not parse
+  it" is not "proved it clean".
+
+### Fixed
+
+- **Serialized PHP objects were never detected in a request.** The query
+  string, body and headers are `json_encode()`d before any pattern runs, so
+  a `"` reaches the patterns as `\"` and a `\` as `\\`. The object-injection
+  pattern needed a bare quote and a class name without a backslash.
+  `O:8:"stdClass"…` sent in a request logged only an incidental "Command
+  Chain Injection" on the `;}` after it. A namespaced class, the shape of
+  every Laravel gadget chain, logged nothing. The pattern now accepts both
+  spellings, namespaced classes, and the `+` PHP allows before the property
+  count. That `+` reaches the pattern as a space, because normalisation
+  URL-decodes it.
+- **The double-quoted forms of four more patterns never matched**, for the
+  same reason: the inline JavaScript event handler
+  (`onclick="javascript:…"`), the superglobal call (`$_GET["cmd"](…)`),
+  prototype-chain access (`constructor["prototype"]`), and the boolean
+  tautology (`" or "1"="1`). Their single-quoted forms were unaffected.
+- **`admin' or 1=1--` was never logged, in any mode.** A keyword pre-screen
+  decides which pattern families run on a request. 'SQL Boolean Check' was
+  filed under the SQL keywords (`select`, `union` and similar), and the
+  classic tautologies carry none. It now runs on every request. Its own
+  shape, `or` or `and` followed by digits equal to digits, is what makes it
+  specific.
+- **`$_GET['cmd'](…)` was logged only beside an RCE function name**, for the
+  same reason. The superglobals now open that family.
+- **Livewire 4's ordinary traffic was scanned.** `livewire-*/*` joins the
+  default `skip_paths`. A published config keeps its own list: see
+  UPGRADING.
+
+### Added
+
+- **Livewire hydration-attack detection (CVE-2025-54068), on by default.**
+  The update endpoint stays skipped, because it carries what users type.
+  Update requests on that path still get one narrow check, which reads only
+  the parts these attacks tamper with:
+  - **A synthesizer tuple in `updates`**, logged as
+    `Livewire Synthesizer Injection (CVE-2025-54068)`. Livewire's own client
+    builds `updates` from state that `extractData()` has stripped of every
+    tuple, so one there was not sent by Livewire. Before 3.6.4, a tuple
+    nested in an update value chose its own synthesizer: the unauthenticated
+    vector, fixed in Livewire commit `ef04be75`.
+  - **A `clctn` entry in the snapshot naming a class that is not a
+    collection**, logged as `Livewire Snapshot Class Injection`. A snapshot
+    carries one past its checksum only when it was forged with the app's
+    `APP_KEY`, so treat this row as "rotate the key".
+  - **A serialized PHP object** in an update, a call parameter or the
+    snapshot.
+
+  Ordinary Livewire traffic, including SQL a user types into a field, is not
+  logged, and a request with no finding costs nothing more than the check.
+  The update request is recognised by route name (`livewire.update`,
+  `default-livewire.update`, or a custom name ending in `livewire.update`)
+  or, before routing, by the default Livewire 3 and 4 paths. The check never
+  loads or reflects on a class named in the request.
+  `THREAT_DETECTION_LIVEWIRE_INSPECT=false` turns it off.
+
+  CISA added CVE-2025-54068 to its Known Exploited Vulnerabilities catalogue
+  on 2026-03-20. Imperva observed exploitation from 24 May 2026 whose
+  requests "contained serialized PHP objects constructed using PHPGGC gadget
+  chains", with "credentials harvested from 6,167 distinct applications".
+- **Ignition probe.** `/_ignition/execute-solution`, the CVE-2021-3129
+  endpoint on apps left in debug mode, is now a default probe path. It has
+  been in CISA's catalogue since 2023-09-18, with known ransomware use.
+  `/_ignition/health-check` is deliberately not listed: Ignition's own error
+  page calls it in local debug mode.
+
 ## [1.9.0] - 2026-09-29
 
 Two things in one release.

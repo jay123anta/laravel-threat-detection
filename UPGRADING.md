@@ -5,6 +5,57 @@ without changes.
 
 ---
 
+## 1.9.0 → 1.9.1
+
+A security fix and new detections. **Nothing is required.**
+
+```bash
+composer update jayanta/laravel-threat-detection
+```
+
+### What changes on its own
+
+1. **Stored payloads mask two more spellings of a credential:** a dotted
+   name (`form.password`) and one inside JSON carried as a string (a
+   Livewire `snapshot`). A dotted name that only contains a sensitive word,
+   such as `form.password_hint`, is kept, just as `password_hint` is.
+2. **New row types can appear:**
+   - `[livewire] Livewire Synthesizer Injection (CVE-2025-54068)`
+   - `[livewire] Livewire Snapshot Class Injection`
+   - `[livewire] PHP Object Deserialization`
+   - `[probe] Laravel Ignition RCE (CVE-2021-3129)`
+
+   All are high severity except the probe, which uses your probe level. A
+   snapshot row means someone forged a snapshot past its checksum, which
+   takes your `APP_KEY`: rotate it.
+3. **More rows where there were none:** `PHP Object Deserialization`, which
+   matched no request before, and `SQL Boolean Check`, which now runs on
+   every request rather than only beside a SELECT or UNION. The second can
+   fire on prose such as "pick 1 or 2=2". Silence a field that legitimately
+   carries that with `safe_fields`.
+4. **A new config key, `livewire.inspect`**, on by default. A published
+   config without it gets the default. `THREAT_DETECTION_LIVEWIRE_INSPECT=false`
+   turns the check off.
+
+### If you published the config and run Livewire 4
+
+Livewire 4 serves its update endpoint from `/livewire-<hash>/update`, which
+the old `livewire/*` entry does not cover. The shipped list now also has
+`livewire-*/*`. A published config keeps its own list, so add it there to
+stop the general scan reading what your users type:
+
+```php
+'skip_paths' => [
+    // …
+    'livewire/*',
+    'livewire-*/*',
+],
+```
+
+Either way the Livewire attack check still runs on that path.
+
+---
+
 ## 1.8.x → 1.9.0
 
 Security and correctness fixes, plus an AI-attacker detection line that is

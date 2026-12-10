@@ -22,10 +22,11 @@ use PHPUnit\Framework\Attributes\Test;
  * whose second element is `{"s": <synthesizer key>, …}` — never appears in
  * `updates` from a real browser. The 3.6.4 fix (commit ef04be75) stopped a
  * tuple nested in an update value from choosing its own synthesizer, which
- * is the unauthenticated vector. Synacktiv (Matasse and Martin, 2025) show
- * the `clctn` synthesizer "allows instantiating arbitrary classes that take
- * an array as parameter", which is what a snapshot forged with a leaked
- * APP_KEY uses. CISA added the CVE to its exploited catalogue on 2026-03-20.
+ * is the unauthenticated vector. Rémi Matasse and Pierre Martin (Synacktiv,
+ * 23/12/2025) chose the `clctn` synthesizer "because it allows instantiating
+ * arbitrary classes that take an array as parameter in their constructor",
+ * which is what a snapshot forged with a leaked APP_KEY uses. CISA added the
+ * CVE to its exploited catalogue on 2026-03-20.
  *
  * Livewire 3 posts to /livewire/update (route `livewire.update`); Livewire 4
  * to /livewire-<8 hex>/update (route `default-livewire.update`, or a custom
