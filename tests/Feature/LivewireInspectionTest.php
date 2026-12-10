@@ -162,6 +162,41 @@ class LivewireInspectionTest extends TestCase
     }
 
     #[Test]
+    public function the_same_attack_is_logged_when_the_middleware_is_global_and_the_path_is_percent_encoded(): void
+    {
+        $this->app->make(Kernel::class)->pushMiddleware(ThreatDetectionMiddleware::class);
+
+        // The router decodes the path before matching, so this reaches
+        // Livewire; the raw path is what a global middleware is handed.
+        $this->postJson('/livewire-9f9f9f9f/upd%61te', self::body(self::injectedUpdates()), ['HTTP_USER_AGENT' => self::BROWSER]);
+
+        $this->assertSame([self::INJECTION . '/high'], $this->logged());
+    }
+
+    #[Test]
+    public function an_update_tuple_with_its_keys_in_reverse_order_is_logged(): void
+    {
+        // Livewire's own test is count 2 with an `s` under key 1, and it
+        // destructures [$value, $meta] by key, so the order keys arrive in
+        // does not stop the tuple being hydrated.
+        $this->send('/livewire/update', self::body([
+            'items' => [1 => ['s' => 'clctn', 'class' => 'Some\\Gadget'], 0 => [['x']]],
+        ]));
+
+        $this->assertSame([self::INJECTION . '/high'], $this->logged());
+    }
+
+    #[Test]
+    public function a_forged_snapshot_tuple_with_its_keys_in_reverse_order_is_logged(): void
+    {
+        $this->send('/livewire/update', self::body([], [
+            'items' => [1 => ['s' => 'clctn', 'class' => 'GuzzleHttp\\Psr7\\FnStream'], 0 => []],
+        ]));
+
+        $this->assertSame([self::SNAPSHOT_CLASS . '/high'], $this->logged());
+    }
+
+    #[Test]
     public function a_forged_snapshot_naming_a_non_collection_class_under_clctn_is_logged(): void
     {
         $this->send('/livewire/update', self::body([], [
@@ -204,6 +239,9 @@ class LivewireInspectionTest extends TestCase
             'Livewire 4' => ['/livewire-9f9f9f9f/update'],
             'Livewire 3 under a prefix' => ['/app/livewire/update'],
             'Livewire 4 under a prefix' => ['/app/livewire-9f9f9f9f/update'],
+            'Livewire 3, percent-encoded' => ['/livewire/upd%61te'],
+            'Livewire 4, percent-encoded' => ['/livewire-9f9f9f9f/upd%61te'],
+            'first segment percent-encoded' => ['/%6civewire/update'],
         ];
     }
 
@@ -363,6 +401,7 @@ class LivewireInspectionTest extends TestCase
             'a selection list' => [self::body(['selected' => [1, 2, 3]])],
             'a pair whose second element is not a synthesizer' => [self::body(['pair' => ['x', ['s' => 'small']]])],
             'a filter object with an s key' => [self::body(['filters' => ['s' => 'arr', 'q' => 1]])],
+            'a three-item list with an s key in the middle' => [self::body(['rows' => ['a', ['s' => 'str'], 'b']])],
             'SQL typed by a user' => [self::body(['search' => "1' UNION SELECT name FROM users"])],
             'a snapshot full of legitimate tuples' => [self::body(['search' => 'x'], [
                 'posts' => [[], ['s' => 'arr']],

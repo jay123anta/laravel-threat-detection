@@ -66,18 +66,24 @@ final class LivewireInspector
      * `livewire.update` (v3) or `default-livewire.update` (v4), and a custom
      * one must end in `livewire.update` for Livewire to find it. Without a
      * resolved route (middleware registered globally runs before routing),
-     * the default paths are recognised on their own.
+     * the default paths are recognised on their own, in either spelling:
+     * the router matches the decoded path, so `/livewire/upd%61te` reaches
+     * Livewire too.
+     *
+     * The real method, not getMethod(): this runs on every scanned request,
+     * and getMethod() throws on a malformed X-HTTP-Method-Override, which
+     * would end detection for the whole request.
      */
     public function isUpdateRequest(Request $request): bool
     {
-        if (!$request->isMethod('POST')) {
+        if ($request->getRealMethod() !== 'POST') {
             return false;
         }
 
         $route = $request->route();
         $byRoute = $route instanceof Route && str_ends_with((string) $route->getName(), 'livewire.update');
 
-        if (!$byRoute && !$this->isUpdatePath(ltrim($request->path(), '/'))) {
+        if (!$byRoute && !$this->isUpdatePath($request)) {
             return false;
         }
 
@@ -99,11 +105,15 @@ final class LivewireInspector
         }
     }
 
-    private function isUpdatePath(string $path): bool
+    private function isUpdatePath(Request $request): bool
     {
+        $spellings = array_unique([ltrim($request->path(), '/'), ltrim($request->decodedPath(), '/')]);
+
         foreach (self::UPDATE_PATHS as $pattern) {
-            if (fnmatch($pattern, $path)) {
-                return true;
+            foreach ($spellings as $path) {
+                if (fnmatch($pattern, $path)) {
+                    return true;
+                }
             }
         }
 
@@ -213,13 +223,18 @@ final class LivewireInspector
         return is_array($decoded) && is_array($decoded['data'] ?? null) ? $decoded['data'] : null;
     }
 
-    /** Livewire's own test: a pair whose second element has an `s` key — narrowed to real synthesizers. */
+    /**
+     * Livewire's own test (BaseUtils::isSyntheticTuple): two elements, with
+     * an `s` key under key 1 — narrowed to real synthesizers.
+     *
+     * Not a list check: Livewire destructures `[$value, $meta]` by key, so a
+     * tuple sent as {"1": {...}, "0": ...} is hydrated all the same.
+     */
     private function isSyntheticTuple(mixed $node): bool
     {
         return is_array($node)
             && count($node) === 2
-            && array_is_list($node)
-            && is_array($node[1])
+            && is_array($node[1] ?? null)
             && is_string($node[1]['s'] ?? null)
             && in_array($node[1]['s'], self::SYNTH_KEYS, true);
     }

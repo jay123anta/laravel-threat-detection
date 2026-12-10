@@ -99,7 +99,8 @@ fixed below. Nothing is required on upgrade; see
   logged, and a request with no finding costs nothing more than the check.
   The update request is recognised by route name (`livewire.update`,
   `default-livewire.update`, or a custom name ending in `livewire.update`)
-  or, before routing, by the default Livewire 3 and 4 paths. The check never
+  or, before routing, by the default Livewire 3 and 4 paths, percent-encoded
+  or not, since the router decodes them before matching. The check never
   loads or reflects on a class named in the request.
   `THREAT_DETECTION_LIVEWIRE_INSPECT=false` turns it off.
 
