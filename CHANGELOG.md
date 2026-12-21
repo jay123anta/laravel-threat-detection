@@ -2,7 +2,7 @@
 
 All notable changes to `jayanta/laravel-threat-detection` will be documented in this file.
 
-## [1.9.1] - Unreleased
+## [1.9.1] - 2026-12-21
 
 A security fix, and detection for the Laravel attacks actually exploited
 this year.
