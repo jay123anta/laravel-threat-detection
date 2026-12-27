@@ -921,6 +921,15 @@ return [
     |
     |   THREAT_DETECTION_GEO_ENDPOINT=https://pro.ip-api.com/json
     |
+    | Or set the provider to 'internetdata', which answers over HTTPS on a free
+    | key: the country and the network's name, and the city on a paid plan. The
+    | endpoint above is then not used. Its terms and privacy policy:
+    | https://internetdata.io/terms?utm_source=github&utm_medium=referral&utm_campaign=integration-laravel-threat-detection
+    | https://internetdata.io/privacy?utm_source=github&utm_medium=referral&utm_campaign=integration-laravel-threat-detection
+    |
+    |   THREAT_DETECTION_GEO_PROVIDER=internetdata
+    |   INTERNETDATA_API_KEY=your-key
+    |
     */
     /*
     |--------------------------------------------------------------------------
@@ -1292,7 +1301,9 @@ return [
     ],
 
     'enrichment' => [
+        'provider' => env('THREAT_DETECTION_GEO_PROVIDER', 'ip-api'),
         'endpoint' => env('THREAT_DETECTION_GEO_ENDPOINT', 'https://ip-api.com/json'),
+        'internetdata_key' => env('INTERNETDATA_API_KEY'),
     ],
 
     /*

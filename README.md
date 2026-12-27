@@ -483,6 +483,11 @@ THREAT_DETECTION_MODE=balanced
 # explicitly and accept the disclosure.
 # THREAT_DETECTION_GEO_ENDPOINT=https://ip-api.com/json
 
+# Or use InternetData, which answers over HTTPS on a free key: the country and
+# the network's name, and the city on a paid plan (default: ip-api).
+# THREAT_DETECTION_GEO_PROVIDER=internetdata
+# INTERNETDATA_API_KEY=your-key
+
 # Dashboard URL path (default: threat-detection)
 # THREAT_DETECTION_DASHBOARD_PATH=threat-detection
 
