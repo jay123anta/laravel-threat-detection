@@ -66,10 +66,20 @@ class EnrichThreatLogsCommand extends Command
      */
     protected function endpoint(): string
     {
+        if ($this->usesInternetData()) {
+            return 'https://api.internetdata.io';
+        }
+
         return (string) config(
             'threat-detection.enrichment.endpoint',
             'https://ip-api.com/json'
         );
+    }
+
+    /** Whether InternetData answers the lookups instead of an ip-api-shaped endpoint. */
+    protected function usesInternetData(): bool
+    {
+        return config('threat-detection.enrichment.provider') === 'internetdata';
     }
 
     /** Whether the last enrichIp() call sent a request to the provider. */
@@ -165,7 +175,7 @@ class EnrichThreatLogsCommand extends Command
             // is skipped and a cached answer asks nobody, and pausing for
             // those made a table of internal traffic take 1.4 s a row to
             // enrich nothing.
-            if ($this->sentRequest) {
+            if ($this->sentRequest && !$this->usesInternetData()) {
                 usleep(1400000);
             }
         }
@@ -189,9 +199,13 @@ class EnrichThreatLogsCommand extends Command
             $this->error("Enrichment failed: 0 of {$attempted} addresses were resolved.");
             $this->line('  Provider: ' . $endpoint);
             $this->line('  Every lookup failed. Common causes:');
-            $this->line('   - ip-api.com answers 403 over HTTPS on the free tier.');
-            $this->line('     Set THREAT_DETECTION_GEO_ENDPOINT to a provider that supports TLS,');
-            $this->line('     or accept the disclosure and set it to http://ip-api.com/json.');
+            if ($this->usesInternetData()) {
+                $this->line('   - INTERNETDATA_API_KEY is wrong.');
+            } else {
+                $this->line('   - ip-api.com answers 403 over HTTPS on the free tier.');
+                $this->line('     Set THREAT_DETECTION_GEO_ENDPOINT to a provider that supports TLS,');
+                $this->line('     or accept the disclosure and set it to http://ip-api.com/json.');
+            }
             $this->line('   - the provider is unreachable, or the rate limit is exhausted.');
 
             return 1;
@@ -296,6 +310,11 @@ class EnrichThreatLogsCommand extends Command
             }
 
             $this->sentRequest = true;
+
+            if ($this->usesInternetData()) {
+                return $this->fetchFromInternetData($ip);
+            }
+
             $response = Http::timeout(3)->get(
                 rtrim($this->endpoint(), '/') . "/{$ip}?fields=countryCode,country,city,isp,org"
             );
@@ -332,6 +351,26 @@ class EnrichThreatLogsCommand extends Command
         }
 
         return [];
+    }
+
+    /** The same fields from InternetData. The city needs the key of a paid plan. */
+    protected function fetchFromInternetData(string $ip): array
+    {
+        $key = (string) config('threat-detection.enrichment.internetdata_key');
+        $response = Http::timeout(3)
+            ->withHeaders($key === '' ? [] : ['Authorization' => "Bearer {$key}"])
+            ->get($this->endpoint() . "/{$ip}");
+
+        if (!$response->successful()) {
+            return [];
+        }
+
+        return [
+            'country_code' => $this->boundedString($response->json('location.country'), 5),
+            'country_name' => $this->boundedString($response->json('location.country_name'), 100),
+            'city' => $this->boundedString($response->json('location.city'), 100),
+            'isp' => $this->boundedString($response->json('asn.name'), 255),
+        ];
     }
 
     protected function detectCloudProvider(string $ip, ?string $isp = null, ?string $org = null): ?string

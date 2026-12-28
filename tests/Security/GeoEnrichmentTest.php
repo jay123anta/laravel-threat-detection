@@ -323,6 +323,47 @@ class GeoEnrichmentTest extends TestCase
         $this->assertSame('US', DB::table('threat_logs')->find($id)->country_code);
     }
 
+    #[Test]
+    public function internetdata_enriches_over_https_with_the_key_in_a_header(): void
+    {
+        config([
+            'threat-detection.enrichment.provider' => 'internetdata',
+            'threat-detection.enrichment.internetdata_key' => 'test-key',
+        ]);
+        Http::fake(['https://api.internetdata.io/*' => Http::response([
+            'ip' => '8.8.8.8',
+            'location' => ['country' => 'US', 'country_name' => 'United States'],
+            'asn' => ['asn' => 15169, 'name' => 'Google LLC'],
+        ])]);
+
+        $id = $this->seedIp('8.8.8.8');
+
+        $this->assertSame(0, Artisan::call('threat-detection:enrich', ['--days' => 7]));
+
+        $row = DB::table('threat_logs')->find($id);
+        $this->assertSame('US', $row->country_code);
+        $this->assertSame('Google LLC', $row->isp);
+        $this->assertSame('GCP', $row->cloud_provider);
+        $this->assertNull($row->city);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.internetdata.io/8.8.8.8'
+            && $request->hasHeader('Authorization', 'Bearer test-key'));
+    }
+
+    #[Test]
+    public function an_internetdata_refusal_fails_the_command_and_stores_nothing(): void
+    {
+        config(['threat-detection.enrichment.provider' => 'internetdata']);
+        Http::fake(['*' => Http::response(['error' => 'invalid API key'], 401)]);
+
+        $id = $this->seedIp('8.8.8.8');
+
+        $this->assertSame(1, Artisan::call('threat-detection:enrich', ['--days' => 7]));
+        $this->assertStringContainsString('INTERNETDATA_API_KEY', Artisan::output());
+        $this->assertNull(DB::table('threat_logs')->find($id)->country_code);
+    }
+
     /** A partial failure is still a success — some rows were enriched. */
     #[Test]
     public function a_partial_failure_still_reports_success(): void
